@@ -29,48 +29,52 @@ jobs:
           cd simple_live_app
           flutter pub get
 
-      - name: 批量修上游插件的 kotlin{} 配置缺陷
-        run: python3 - <<'PY'
-          import glob, os, re, sys
+      - name: 批量修上游插件的 kotlin 配置缺陷
+        run: |
+          python3 - <<'PYEOF'
+          import glob
 
           targets = []
           for pat in ("/home/runner/.pub-cache/hosted/pub.dev/*/android/build.gradle",
                       "/home/runner/.pub-cache/hosted/pub.dev/*/android/build.gradle.kts"):
               targets.extend(glob.glob(pat))
-          print("扫描插件 gradle 文件:", len(targets))
+          print("扫描 gradle 文件:", len(targets))
 
           fixed = []
           for p in targets:
               try:
                   src = open(p, encoding="utf-8").read()
-              except Exception as e:
+              except Exception:
                   continue
               idx = src.find("kotlin {")
               if idx < 0:
                   continue
-              # 判断是否 apply 了 kotlin 插件；没有 = 这段必错
-              has_plugin = ("apply plugin: 'kotlin-android'" in src
-                            or 'apply plugin: "kotlin-android"' in src
-                            or "id(\"org.jetbrains.kotlin.android\")" in src
-                            or "id 'org.jetbrains.kotlin.android'" in src)
+              has_plugin = (
+                  "apply plugin: 'kotlin-android'" in src
+                  or 'apply plugin: "kotlin-android"' in src
+                  or 'id("org.jetbrains.kotlin.android")' in src
+                  or "id 'org.jetbrains.kotlin.android'" in src
+              )
               if has_plugin:
                   continue
-              i = src.find("{", idx); depth = 0; j = i
+              i = src.find("{", idx)
+              depth = 0
+              j = i
               while j < len(src):
-                  if src[j] == "{": depth += 1
+                  if src[j] == "{":
+                      depth += 1
                   elif src[j] == "}":
                       depth -= 1
-                      if depth == 0: break
+                      if depth == 0:
+                          break
                   j += 1
-              out = (src[:idx] + src[j + 1:]).rstrip() + "\n"
-              # .kts 里如果 plugins{} 移除后为空也没关系；直接写回
-              open(p, "w", encoding="utf-8").write(out)
-              fixed.append(os.path.basename(os.path.dirname(os.path.dirname(p))))
+              open(p, "w", encoding="utf-8").write((src[:idx] + src[j + 1:]).rstrip() + "\n")
+              fixed.append(p)
 
-          print("已修复", len(fixed), "个:", fixed)
-          if not fixed:
-              print("没有发现需要修复的文件（若仍失败请看其他错误）")
-          PY
+          print("已修复 %d 个" % len(fixed))
+          for f in fixed:
+              print("  ", f)
+          PYEOF
 
       - name: 编 APK（debug 签名，可直接安装）
         run: |
