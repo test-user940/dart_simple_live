@@ -10,7 +10,7 @@ jobs:
       - name: 取代码（作者活跃分支 dev）
         uses: actions/checkout@v4
         with:
-          ref: dev
+          ref: master
 
       - name: 装 JDK 17
         uses: actions/setup-java@v4
@@ -117,9 +117,34 @@ jobs:
                     "simple_live_app/android/build.gradle.kts",
                     "simple_live_app/android/build.gradle"):
               patch(f)
+          PYEOF
 
-          print("---- settings.gradle.kts 前 30 行 ----")
-          print("\n".join(open("simple_live_app/android/settings.gradle.kts", encoding="utf-8").read().splitlines()[:30]))
+      - name: 修 Flutter 3.38 的 ReorderableListView 参数变更
+        run: |
+          python3 - <<'PYEOF'
+          import glob, re
+
+          APIS = ["onReorderItem", "onReorderItemStart", "onReorderItemEnd"]
+          changed = []
+
+          for p in glob.glob("simple_live_app/lib/**/*.dart", recursive=True):
+              try:
+                  src = open(p, encoding="utf-8").read()
+              except Exception:
+                  continue
+              orig = src
+              for api in APIS:
+                  # Flutter 3.38 里只有 onReorder，语义等价（老 IndexedStack 风格的旧名）
+                  src = re.sub(r"\b%s\s*:" % api, "onReorder:", src)
+              if src != orig:
+                  open(p, "w", encoding="utf-8").write(src)
+                  changed.append(p)
+
+          print("改动文件数:", len(changed))
+          for c in changed:
+              print("  ", c)
+          if not changed:
+              print("没有找到需要改的 dart 文件")
           PYEOF
 
       - name: 编 APK（debug 签名，可直接安装）
