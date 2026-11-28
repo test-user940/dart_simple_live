@@ -7,7 +7,7 @@ jobs:
   android:
     runs-on: ubuntu-latest
     steps:
-      - name: 取代码（作者活跃分支 dev）
+      - name: 取代码（master 分支）
         uses: actions/checkout@v4
         with:
           ref: master
@@ -23,6 +23,24 @@ jobs:
         with:
           flutter-version: "3.38.x"
           cache: true
+
+      - name: 生成临时签名（项目要求必须有 key.properties）
+        run: |
+          cd simple_live_app/android
+          keytool -genkeypair -v \
+            -keystore demo.jks \
+            -storetype JKS \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias demo \
+            -storepass demopass -keypass demopass \
+            -dname "CN=SimpleLive Build, OU=CI, O=CI, L=NA, S=NA, C=CN"
+          cat > key.properties <<'EOF'
+          storePassword=demopass
+          keyPassword=demopass
+          keyAlias=demo
+          storeFile=demo.jks
+          EOF
+          echo "签名文件已生成:"; ls -la demo.jks key.properties; cat key.properties
 
       - name: 拉依赖
         run: |
@@ -119,35 +137,7 @@ jobs:
               patch(f)
           PYEOF
 
-      - name: 修 Flutter 3.38 的 ReorderableListView 参数变更
-        run: |
-          python3 - <<'PYEOF'
-          import glob, re
-
-          APIS = ["onReorderItem", "onReorderItemStart", "onReorderItemEnd"]
-          changed = []
-
-          for p in glob.glob("simple_live_app/lib/**/*.dart", recursive=True):
-              try:
-                  src = open(p, encoding="utf-8").read()
-              except Exception:
-                  continue
-              orig = src
-              for api in APIS:
-                  # Flutter 3.38 里只有 onReorder，语义等价（老 IndexedStack 风格的旧名）
-                  src = re.sub(r"\b%s\s*:" % api, "onReorder:", src)
-              if src != orig:
-                  open(p, "w", encoding="utf-8").write(src)
-                  changed.append(p)
-
-          print("改动文件数:", len(changed))
-          for c in changed:
-              print("  ", c)
-          if not changed:
-              print("没有找到需要改的 dart 文件")
-          PYEOF
-
-      - name: 编 APK（debug 签名，可直接安装）
+      - name: 编 APK
         run: |
           cd simple_live_app
           flutter build apk --release --split-per-abi
