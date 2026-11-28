@@ -26,15 +26,20 @@ jobs:
 
       - name: 生成临时签名（项目强制要求 key.properties）
         run: |
-          cd simple_live_app/android/app
-          keytool -genkeypair -v \
-            -keystore demo.jks \
-            -storetype JKS \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias demo \
-            -storepass demopass -keypass demopass \
-            -dname "CN=SimpleLive Build, OU=CI, O=CI, L=NA, S=NA, C=CN"
+          cd simple_live_app/android
+          # jks 放 app/ 下（storeFile 相对 app 目录解析）
+          ( cd app && keytool -genkeypair -v \
+              -keystore demo.jks \
+              -storetype JKS \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias demo \
+              -storepass demopass -keypass demopass \
+              -dname "CN=SimpleLive Build, OU=CI, O=CI, L=NA, S=NA, C=CN" )
+          # key.properties 放 android/ 下（rootProject.file 指向这里）
           printf 'storePassword=demopass\nkeyPassword=demopass\nkeyAlias=demo\nstoreFile=demo.jks\n' > key.properties
+          echo "--- 布局检查 ---"
+          ls -la app/demo.jks key.properties
+          cat key.properties
 
       - name: 拉依赖
         run: |
