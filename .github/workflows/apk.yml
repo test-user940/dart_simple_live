@@ -35,62 +35,74 @@ jobs:
             -storepass demopass -keypass demopass \
             -dname "CN=SimpleLive Build, OU=CI, O=CI, L=NA, S=NA, C=CN"
           printf 'storePassword=demopass\nkeyPassword=demopass\nkeyAlias=demo\nstoreFile=demo.jks\n' > key.properties
-          ls -la demo.jks key.properties
 
       - name: 拉依赖
         run: |
           cd simple_live_app
           flutter pub get
 
-      - name: 给缺 Kotlin 插件的上游补 apply plugin（保留 kotlin{} 块）
+      - name: 修上游插件的 Kotlin gradle 写法
         run: |
           python3 - <<'PYEOF'
-          import glob, os
+          import glob, os, re
 
           targets = []
           for pat in ("/home/runner/.pub-cache/hosted/pub.dev/*/android/build.gradle",
                       "/home/runner/.pub-cache/hosted/pub.dev/*/android/build.gradle.kts"):
               targets.extend(glob.glob(pat))
 
-          fixed = []
+          changed = []
           for p in targets:
               try:
                   src = open(p, encoding="utf-8").read()
               except Exception:
                   continue
-              if "kotlin {" not in src:
-                  continue
-              applied = (
-                  "kotlin-android" in src
-                  or "org.jetbrains.kotlin.android" in src
-              )
-              if applied:
-                  continue
-              # 只处理确实有 kotlin 源码的包
-              pkgdir = os.path.dirname(os.path.dirname(p))
-              has_kt = bool(glob.glob(os.path.join(pkgdir, "android/src/**/*.kt"), recursive=True))
-              if not has_kt:
-                  print("无 .kt 源码，跳过:", p)
-                  continue
-              if p.endswith(".kts"):
-                  print("kts 文件暂不处理:", p)
-                  continue
-              # 在第一个 apply plugin 之后插入 kotlin-android
-              idx = src.find("apply plugin:")
-              if idx < 0:
-                  print("找不到 apply plugin 行:", p)
-                  continue
-              eol = src.find("\n", idx)
-              src = src[:eol + 1] + "apply plugin: 'kotlin-android'\n" + src[eol + 1:]
-              open(p, "w", encoding="utf-8").write(src)
-              fixed.append(p)
+              orig = src
 
-          print("已补 kotlin 插件 %d 个" % len(fixed))
-          for f in fixed:
-              print("  ", f)
+              # 1) jvmTarget 字符串 -> 枚举（新版 Kotlin DSL 要求 JvmTarget 类型）
+              def fix_jvm(m):
+                  val = m.group(1)
+                  enum = "JvmTarget." + (val if val.startswith("JVM_") else "JVM_" + val.replace(".", "_"))
+                  return "jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.%s)" % enum
+
+              src = re.sub(r'jvmTarget\s*=\s*"([^"]+)"', fix_jvm, src)
+              src = re.sub(r'jvmTarget\s*=\s*org\.jetbrains\.kotlin\.gradle\.dsl\.JvmTarget\.JVM_(\d+)',
+                           r'jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_\1)', src)
+
+              # 2) 有 kotlin{} 但没有 kotlin 插件 -> 补上（.gradle 才补，.kts 用 plugins 语法）
+              if "kotlin {" in src and "kotlin-android" not in src and "org.jetbrains.kotlin.android" not in src:
+                  pkgdir = os.path.dirname(os.path.dirname(p))
+                  has_kt = bool(glob.glob(os.path.join(pkgdir, "android/src/**/*.kt"), recursive=True))
+                  if has_kt:
+                      if p.endswith(".gradle"):
+                          idx = src.find("apply plugin:")
+                          if idx >= 0:
+                              eol = src.find("\n", idx)
+                              src = src[:eol + 1] + "apply plugin: 'kotlin-android'\n" + src[eol + 1:]
+                      else:
+                          # .kts: 在 plugins { } 里追加
+                          m = re.search(r"plugins\s*\{", src)
+                          if m:
+                              pos = m.end()
+                              src = src[:pos] + '\n    id("org.jetbrains.kotlin.android")' + src[pos:]
+
+              if src != orig:
+                  open(p, "w", encoding="utf-8").write(src)
+                  changed.append(p)
+
+          print("修改文件 %d 个:" % len(changed))
+          for c in changed:
+              print("  ", c)
+
+          # 打印修改后的关键片段，便于核对
+          for c in changed:
+              txt = open(c, encoding="utf-8").read()
+              for i, l in enumerate(txt.splitlines(), 1):
+                  if "jvmTarget" in l or "kotlin-android" in l or "kotlin.android" in l:
+                      print("    %s:%d %s" % (os.path.basename(c), i, l.strip()))
           PYEOF
 
-      - name: 把 Maven 仓库换成阿里云镜像（绕开 429 限流）
+      - name: 把 Maven 仓库换成阿里云镜像
         run: |
           python3 - <<'PYEOF'
           import re
@@ -105,10 +117,8 @@ jobs:
               try:
                   src = open(path, encoding="utf-8").read()
               except FileNotFoundError:
-                  print("跳过（不存在）:", path)
                   return
               if "aliyun" in src:
-                  print("已有镜像，跳过:", path)
                   return
               count = [0]
 
@@ -122,7 +132,7 @@ jobs:
               out = re.sub(r"(?m)^([ \t]*)repositories[ \t]*\{", repl, src)
               if count[0]:
                   open(path, "w", encoding="utf-8").write(out)
-                  print("已插入镜像 %d 处 -> %s" % (count[0], path))
+                  print("镜像已插入 %d 处 -> %s" % (count[0], path))
 
           for f in ("simple_live_app/android/settings.gradle.kts",
                     "simple_live_app/android/build.gradle.kts",
