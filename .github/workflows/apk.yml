@@ -24,7 +24,7 @@ jobs:
           flutter-version: "3.38.x"
           cache: true
 
-      - name: 生成临时签名（项目要求必须有 key.properties）
+      - name: 生成临时签名（项目强制要求 key.properties）
         run: |
           cd simple_live_app/android
           keytool -genkeypair -v \
@@ -34,29 +34,23 @@ jobs:
             -alias demo \
             -storepass demopass -keypass demopass \
             -dname "CN=SimpleLive Build, OU=CI, O=CI, L=NA, S=NA, C=CN"
-          cat > key.properties <<'EOF'
-          storePassword=demopass
-          keyPassword=demopass
-          keyAlias=demo
-          storeFile=demo.jks
-          EOF
-          echo "签名文件已生成:"; ls -la demo.jks key.properties; cat key.properties
+          printf 'storePassword=demopass\nkeyPassword=demopass\nkeyAlias=demo\nstoreFile=demo.jks\n' > key.properties
+          ls -la demo.jks key.properties
 
       - name: 拉依赖
         run: |
           cd simple_live_app
           flutter pub get
 
-      - name: 批量修上游插件的 kotlin 配置缺陷
+      - name: 给缺 Kotlin 插件的上游补 apply plugin（保留 kotlin{} 块）
         run: |
           python3 - <<'PYEOF'
-          import glob
+          import glob, os
 
           targets = []
           for pat in ("/home/runner/.pub-cache/hosted/pub.dev/*/android/build.gradle",
                       "/home/runner/.pub-cache/hosted/pub.dev/*/android/build.gradle.kts"):
               targets.extend(glob.glob(pat))
-          print("扫描 gradle 文件:", len(targets))
 
           fixed = []
           for p in targets:
@@ -64,32 +58,34 @@ jobs:
                   src = open(p, encoding="utf-8").read()
               except Exception:
                   continue
-              idx = src.find("kotlin {")
-              if idx < 0:
+              if "kotlin {" not in src:
                   continue
-              has_plugin = (
-                  "apply plugin: 'kotlin-android'" in src
-                  or 'apply plugin: "kotlin-android"' in src
-                  or 'id("org.jetbrains.kotlin.android")' in src
-                  or "id 'org.jetbrains.kotlin.android'" in src
+              applied = (
+                  "kotlin-android" in src
+                  or "org.jetbrains.kotlin.android" in src
               )
-              if has_plugin:
+              if applied:
                   continue
-              i = src.find("{", idx)
-              depth = 0
-              j = i
-              while j < len(src):
-                  if src[j] == "{":
-                      depth += 1
-                  elif src[j] == "}":
-                      depth -= 1
-                      if depth == 0:
-                          break
-                  j += 1
-              open(p, "w", encoding="utf-8").write((src[:idx] + src[j + 1:]).rstrip() + "\n")
+              # 只处理确实有 kotlin 源码的包
+              pkgdir = os.path.dirname(os.path.dirname(p))
+              has_kt = bool(glob.glob(os.path.join(pkgdir, "android/src/**/*.kt"), recursive=True))
+              if not has_kt:
+                  print("无 .kt 源码，跳过:", p)
+                  continue
+              if p.endswith(".kts"):
+                  print("kts 文件暂不处理:", p)
+                  continue
+              # 在第一个 apply plugin 之后插入 kotlin-android
+              idx = src.find("apply plugin:")
+              if idx < 0:
+                  print("找不到 apply plugin 行:", p)
+                  continue
+              eol = src.find("\n", idx)
+              src = src[:eol + 1] + "apply plugin: 'kotlin-android'\n" + src[eol + 1:]
+              open(p, "w", encoding="utf-8").write(src)
               fixed.append(p)
 
-          print("已修复 %d 个" % len(fixed))
+          print("已补 kotlin 插件 %d 个" % len(fixed))
           for f in fixed:
               print("  ", f)
           PYEOF
@@ -114,7 +110,6 @@ jobs:
               if "aliyun" in src:
                   print("已有镜像，跳过:", path)
                   return
-
               count = [0]
 
               def repl(m):
@@ -128,8 +123,6 @@ jobs:
               if count[0]:
                   open(path, "w", encoding="utf-8").write(out)
                   print("已插入镜像 %d 处 -> %s" % (count[0], path))
-              else:
-                  print("没找到 repositories 块:", path)
 
           for f in ("simple_live_app/android/settings.gradle.kts",
                     "simple_live_app/android/build.gradle.kts",
