@@ -76,6 +76,52 @@ jobs:
               print("  ", f)
           PYEOF
 
+      - name: 把 Maven 仓库换成阿里云镜像（绕开 429 限流）
+        run: |
+          python3 - <<'PYEOF'
+          import re
+
+          MIRRORS = [
+              "maven { url = uri(\"https://maven.aliyun.com/repository/google\") }",
+              "maven { url = uri(\"https://maven.aliyun.com/repository/public\") }",
+              "maven { url = uri(\"https://maven.aliyun.com/repository/gradle-plugin\") }",
+          ]
+
+          def patch(path):
+              try:
+                  src = open(path, encoding="utf-8").read()
+              except FileNotFoundError:
+                  print("跳过（不存在）:", path)
+                  return
+              if "aliyun" in src:
+                  print("已有镜像，跳过:", path)
+                  return
+
+              count = [0]
+
+              def repl(m):
+                  indent = m.group(1)
+                  inner = indent + "    "
+                  block = "".join(inner + x + "\n" for x in MIRRORS)
+                  count[0] += 1
+                  return m.group(0) + "\n" + block
+
+              out = re.sub(r"(?m)^([ \t]*)repositories[ \t]*\{", repl, src)
+              if count[0]:
+                  open(path, "w", encoding="utf-8").write(out)
+                  print("已插入镜像 %d 处 -> %s" % (count[0], path))
+              else:
+                  print("没找到 repositories 块:", path)
+
+          for f in ("simple_live_app/android/settings.gradle.kts",
+                    "simple_live_app/android/build.gradle.kts",
+                    "simple_live_app/android/build.gradle"):
+              patch(f)
+
+          print("---- settings.gradle.kts 前 30 行 ----")
+          print("\n".join(open("simple_live_app/android/settings.gradle.kts", encoding="utf-8").read().splitlines()[:30]))
+          PYEOF
+
       - name: 编 APK（debug 签名，可直接安装）
         run: |
           cd simple_live_app
