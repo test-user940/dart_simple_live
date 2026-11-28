@@ -1,0 +1,43 @@
+name: build-apk
+
+# 只要在 Actions 页面点 "Run workflow" 就会开始编，不需要 tag、不需要签名密钥
+on:
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取代码（作者活跃分支 dev）
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - name: 装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: 装 Flutter 3.38.x
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.38.x"
+          cache: true
+
+      - name: 拉依赖
+        run: |
+          cd simple_live_app
+          flutter pub get
+
+      - name: 编 APK（不配签名，自动用 debug 签名，可直接安装）
+        run: |
+          cd simple_live_app
+          flutter build apk --release --split-per-abi
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: simple-live-apk
+          path: simple_live_app/build/app/outputs/flutter-apk/*.apk
+          retention-days: 7
