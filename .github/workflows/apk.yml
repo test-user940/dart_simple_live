@@ -26,7 +26,7 @@ jobs:
 
       - name: 生成临时签名（项目强制要求 key.properties）
         run: |
-          cd simple_live_app/android
+          cd simple_live_app/android/app
           keytool -genkeypair -v \
             -keystore demo.jks \
             -storetype JKS \
